@@ -39,6 +39,19 @@ function deriveHashFromSource(source) {
   return '';
 }
 
+function magnetDisplayName(source) {
+  return new URLSearchParams(source.slice(source.indexOf('?') + 1)).get('dn');
+}
+
+// Radarr and Sonarr re-parse the completed title even for grabs matched by ID.
+function originalReleaseName(input, initialName) {
+  const displayName = input.source_type === 'magnet' && magnetDisplayName(input.source);
+  return [displayName, initialName].find((name) =>
+    typeof name === 'string' && name.trim() && name !== '.' && name !== '..' && !/[\\/\0]/.test(name)
+    && !name.startsWith('magnet:') && name.toLowerCase() !== input.hash.toLowerCase()
+    && !oversizedFolderSegment(name));
+}
+
 // Only reached when put.io reports no name of its own. A magnet without a `dn`
 // used to fall through to the whole magnet URI, which then became the staging
 // folder: `magnet:?xt=urn:btih:…&tr=…` spells a path several levels deep, under
@@ -47,8 +60,7 @@ function deriveHashFromSource(source) {
 function deriveNameFromSource(source) {
   if (!source) return 'unknown';
   if (source.startsWith('magnet:')) {
-    const params = new URLSearchParams(source.slice(source.indexOf('?') + 1));
-    return params.get('dn') || deriveHashFromSource(source) || 'unknown';
+    return magnetDisplayName(source) || deriveHashFromSource(source) || 'unknown';
   }
   return path.basename(source);
 }
@@ -481,7 +493,7 @@ export class TransferService {
     );
   }
 
-  // The staging folder is the put.io name, and put.io does not deduplicate
+  // Staging folders can share a name because put.io does not deduplicate
   // names — so two *distinct* transfers it named the same thing, under one
   // profile and category, resolve to one directory. Interleaving them means
   // two workers writing one `.part` and each download finishing with a mix of
@@ -509,8 +521,13 @@ export class TransferService {
   // user sees and nothing else, rather than pointing putiorr at an empty
   // directory and the sweep at the conclusion that the files are gone.
   claimStagingRoot(profile, download) {
+    if (download.staging_folder) return this.requireExclusiveStagingRoot(profile, download);
+    if (download.release_name && download.release_name !== download.name) {
+      const preferred = { ...download, name: download.release_name };
+      const target = this.requireStagingRoot(profile, preferred);
+      if (!this.downloadsStagingAt(target).length) download = preferred;
+    }
     const root = this.requireExclusiveStagingRoot(profile, download);
-    if (download.staging_folder) return root;
     const folder = stagingFolderName(download);
     this.store.updateDownload(download.id, { staging_folder: folder });
     logger.info('staged download folder frozen', {
@@ -654,7 +671,7 @@ export class TransferService {
       throw new Error('put.io accepted the torrent but returned no transfer id; nothing was recorded');
     }
 
-    const row = this.store.upsertDownload(putioTransferToStoreInput(putioTransfer, {
+    const input = putioTransferToStoreInput(putioTransfer, {
       profile_id: currentProfile.id,
       hash: deriveHashFromSource(source),
       source,
@@ -662,7 +679,11 @@ export class TransferService {
       category,
       lifecycle: 'remote',
       save_parent_id: currentProfile.putio_folder_id,
-    }));
+    });
+    if (currentProfile.type === 'radarr' || currentProfile.type === 'sonarr') {
+      input.release_name = originalReleaseName(input, putioTransfer.name);
+    }
+    const row = this.store.upsertDownload(input);
 
     logger.info('torrent added', {
       id: row.id,

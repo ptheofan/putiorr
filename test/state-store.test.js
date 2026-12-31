@@ -246,7 +246,7 @@ test('the staging-folder backfill runs once, not on every boot', async () => {
   }
 });
 
-test('an upgrade gives an existing downloads table its staging folder column', async () => {
+test('an upgrade gives an existing downloads table its staging and release name columns', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'putiorr-staging-folder-'));
   const dbPath = path.join(dir, 'state.sqlite');
   const first = new StateStore(dbPath);
@@ -260,6 +260,7 @@ test('an upgrade gives an existing downloads table its staging folder column', a
       name: 'Staged.Release',
     }).id;
     // The shape a database collapsed by an earlier build of this phase has.
+    first.db.exec('ALTER TABLE downloads DROP COLUMN release_name');
     first.db.exec('ALTER TABLE downloads DROP COLUMN staging_folder');
   } finally {
     first.close();
@@ -272,6 +273,7 @@ test('an upgrade gives an existing downloads table its staging folder column', a
     // resolves to until it is.
     const download = reopened.findDownloadById(downloadId);
     assert.equal(download.staging_folder, '');
+    assert.equal(download.release_name, null);
     assert.equal(download.name, 'Staged.Release');
     assert.equal(reopened.updateDownload(downloadId, { staging_folder: 'Staged.Release' }).staging_folder, 'Staged.Release');
   } finally {
