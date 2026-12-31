@@ -1116,3 +1116,42 @@ test('download manager start and stop are idempotent without a put.io token', as
   await manager.stop();
   assert.equal(manager.running, false);
 });
+
+test('Radarr and Sonarr stage and report the original release after a pre-download rename', async () => {
+  const title = 'Original.Release.2026';
+  for (const [type, source, expected] of [
+    ['radarr', 'magnet:?xt=urn:btih:abc&dn=Original%2ERelease.2026', title],
+    ['sonarr', 'magnet:?xt=urn:btih:abc', 'Initial.Name'],
+    ['radarr', null, 'Initial.Name'],
+    ['lidarr', 'magnet:?xt=urn:btih:abc&dn=Original', 'Remote.Name'],
+    ['radarr', 'magnet:?xt=urn:btih:abc&dn=..%2Fescape', 'Initial.Name'],
+    ['sonarr', 'magnet:?xt=urn:btih:abc&dn=Taken', 'Remote.Name'],
+  ]) {
+    const putio = new FakePutio({
+      remoteFiles: [{ id: 901, name: 'video.mkv', size: 5 }],
+    });
+    const initial = { id: 12, name: 'Initial.Name', saveParentId: 42, status: 'DOWNLOADING' };
+    putio.addTransfer = putio.uploadTorrent = async () => initial;
+    const { store, service, config } = await createHarness({ PUTIORR_CLEANUP_REMOTE_FILES: 'false' }, putio);
+    try {
+      const profile = store.updateProfile(store.findProfileBySlug('default').id, { type });
+      if (source?.endsWith('Taken')) createTransfer(store, { name: 'Taken' });
+      const added = await service.addTorrent(source ? { filename: source } : { metainfo: 'ZGU=' }, profile);
+      const { id } = added['torrent-added'];
+      putio.remoteTransfers = [{ ...initial, name: 'Remote.Name', status: 'COMPLETED', fileId: 20 }];
+      await service.refreshRemoteTransfers();
+      const row = store.findDownloadById(id);
+      assert.equal(row.name, 'Remote.Name');
+      const staged = path.join(config.targetDir, expected);
+      await mkdir(staged, { recursive: true });
+      await writeFile(path.join(staged, 'video.mkv'), 'movie');
+      await new DownloadManager({ config, store, service }).prepareTransfer(row);
+      assert.equal(store.findDownloadById(id).staging_folder, expected);
+      const { torrents } = await service.getTorrents({ ids: [id] }, profile);
+      assert.equal(path.join(torrents[0].downloadDir, torrents[0].name), staged);
+      assert.equal(torrents[0].percentDone, 1);
+    } finally {
+      store.close();
+    }
+  }
+});

@@ -26,6 +26,7 @@ const DOWNLOADS_DDL = `
     save_parent_id INTEGER,
     hash TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
+    release_name TEXT,
     -- The folder this download's files went into, frozen the first time it was
     -- staged. put.io renames transfers and the name column follows the rename;
     -- this does not, because the files on disk do not move either.
@@ -704,6 +705,7 @@ export class StateStore {
     }
     this.migrateDownloadsCollapse();
     if (this.hasTable('downloads')) {
+      this.ensureColumn('downloads', 'release_name', 'TEXT');
       this.ensureColumn('downloads', 'staging_folder', "TEXT NOT NULL DEFAULT ''");
       this.freezeStagedDownloadFolders();
       this.clearProcessedDownloadErrors();
@@ -2124,13 +2126,13 @@ export class StateStore {
       const result = this.db.prepare(`
         INSERT INTO downloads (
           ${restoredId === undefined ? '' : 'id, '}
-          profile_id, putio_transfer_id, putio_file_id, save_parent_id, hash, name, source,
+          profile_id, putio_transfer_id, putio_file_id, save_parent_id, hash, name, release_name, source,
           source_type, category, lifecycle, putio_status, putio_status_message,
           putio_peers, putio_availability, percent_done, completion_percent,
           total_size, downloaded_ever, uploaded_ever, download_speed, upload_speed,
           eta, error, error_string, retry_count, created_at, updated_at
         )
-        VALUES (${restoredId === undefined ? '' : '?, '}?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (${restoredId === undefined ? '' : '?, '}?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         ...(restoredId === undefined ? [] : [restoredId]),
         input.profile_id,
@@ -2139,6 +2141,7 @@ export class StateStore {
         input.save_parent_id ?? null,
         hash,
         input.name ?? hash,
+        input.release_name ?? null,
         input.source ?? '',
         input.source_type ?? 'unknown',
         input.category ?? '',

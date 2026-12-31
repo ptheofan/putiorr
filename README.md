@@ -560,16 +560,17 @@ Sonarr category: sonarr -> /putiorr/sonarr/<name>
 Lidarr category: lidarr -> /putiorr/lidarr/<name>
 ```
 
-Each app gets a separate staging folder while sharing one SSD mount. The name
-is put.io's, untouched, because every *arr resolves a completed download as
-`downloadDir + name` — a folder spelled any other way is a download that never
-imports. A name that will not fit in a filesystem's 255 bytes per path segment
-is refused on the download rather than truncated.
+Each app gets a separate staging folder while sharing one SSD mount. For new
+Radarr and Sonarr grabs, putiorr prefers the magnet display name, then the
+initial name returned by put.io. This helps the app recognize the release
+even if put.io renames it before staging. If neither name is usable or the
+preferred folder is already claimed, putiorr uses the current put.io name
+with the usual length and collision checks. Other profiles use the current
+put.io name.
 
-That folder is **frozen the first time the download is staged**. put.io renames
-transfers, and the name putiorr reports follows the rename because that is what
-you see in the dashboard; the folder does not, because the files on disk do not
-move either.
+The folder is **frozen the first time the download is staged**. The dashboard
+follows later put.io renames, while Transmission RPC reports the frozen name
+so the app can find the files at `downloadDir + name`.
 
 Profiles may share one put.io folder, which is what the recommended setup does.
 
